@@ -52,10 +52,14 @@ button:focus-visible,.boton:focus-within,input:focus-visible{outline:3px solid v
 .decimo-dibujo b{font:700 clamp(1.5rem,7vw,2.3rem)/1 var(--f-num);letter-spacing:.04em;border:3px solid #35c779;border-radius:6px;padding:6px 4px;color:#fff}
 .decimo-dibujo i{display:block;height:100%;border-radius:4px;background:repeating-linear-gradient(135deg,#27324e 0 8px,#1c2640 8px 16px)}
 .en-vivo{position:absolute;top:10px;left:10px;background:#b3261e;color:#fff;font-weight:600;font-size:.8rem;border-radius:999px;padding:2px 10px}
+.cartel{position:absolute;left:0;right:0;bottom:0;padding:8px 12px;font:700 clamp(1.2rem,5vw,1.7rem)/1.1 var(--f-num);letter-spacing:.02em;color:#0a0f1c;text-align:center;background:#fff}
+.cartel[data-clase="ok"]{background:#22c55e}.cartel[data-clase="ko"]{background:#ef4444}.cartel[data-clase="espera"]{background:#f59e0b}
+.visor[data-clase="ok"]{box-shadow:0 0 0 5px #22c55e}.visor[data-clase="ko"]{box-shadow:0 0 0 5px #ef4444}.visor[data-clase="espera"]{box-shadow:0 0 0 5px #f59e0b}
 .mandos{display:flex;flex-wrap:wrap;gap:10px}
 .mandos>*{flex:1 1 180px}
 .aviso{min-height:1.5em;color:var(--suave)}
 .aviso.error{color:var(--ko);font-weight:500}
+.tecnico{color:var(--suave);font-size:.85rem;font-variant-numeric:tabular-nums;min-height:1.3em}
 </style>
 <section aria-label="Visor" style="display:flex;flex-direction:column;gap:12px">
   <div class="visor" id="visor">
@@ -63,9 +67,10 @@ button:focus-visible,.boton:focus-within,input:focus-visible{outline:3px solid v
     <video id="video" playsinline muted></video>
     <div class="reposo" id="reposo">
       <div class="decimo-dibujo" aria-hidden="true"><b>00000</b><i></i></div>
-      <p>Enseña el décimo a la cámara o hazle una foto. El número de cinco cifras tiene que verse entero y sin reflejos.</p>
+      <p>Enseña el décimo entero a la cámara o sube una foto. Tiene que verse bien la línea de cifras de abajo, junto al código de barras.</p>
     </div>
     <span class="en-vivo" id="en-vivo" hidden>Cámara activa</span>
+    <span class="cartel" id="cartel" role="status" hidden></span>
   </div>
   <div class="mandos">
     <button type="button" id="btn-camara">Usar la cámara</button>
@@ -73,6 +78,7 @@ button:focus-visible,.boton:focus-within,input:focus-visible{outline:3px solid v
     <label class="boton secundario" for="foto">Foto del décimo<input type="file" id="foto" accept="image/*" hidden></label>
   </div>
   <p class="aviso" id="aviso" role="status" aria-live="polite"></p>
+  <p class="tecnico" id="tecnico"></p>
 </section>
 
 <style>
@@ -132,6 +138,7 @@ button:focus-visible,.boton:focus-within,input:focus-visible{outline:3px solid v
 <!-- Resultados del sorteo. Para actualizarlos basta con cambiar este bloque. -->
 <script type="application/json" id="datos">
 {"actualizado":"12:00 del 22 de diciembre de 2026","sorteoTerminado":false,"pedreaCompleta":false,
+"codigoSorteo":"1026",
 "gordo":"11076","segundo":"41078","tercero":null,
 "cuartos":["83256"],
 "quintos":["46081","80438","94529","91256","09445","54028","68127","42599"],
@@ -266,19 +273,31 @@ function cargaLector(){
   lector.catch(() => { lector = null; });
   return lector;
 }
-/* Devuelve los números de cinco cifras que hay en un canvas, con su recuadro */
-async function lee(canvas){
-  const w = await cargaLector();
+/* Una pasada de lectura sobre un canvas. Devuelve, en coordenadas de ese canvas:
+   cinco  = grupos de cinco cifras (candidatos a número grande)
+   lineas = líneas con muchas cifras (candidatas a la línea de código de abajo del décimo) */
+async function pasada(w, canvas){
   const {data} = await w.recognize(canvas, {}, {blocks: true, text: false});
-  const cand = [];
+  const cinco = [], lineas = [];
   const cierra = tramo => {
     if (!tramo.length) return;
     const texto = tramo.map(x => x.d).join("");
-    if (texto.length === 5) cand.push({num: texto, conf: Math.min(...tramo.map(x => x.conf)),
+    if (texto.length === 5) cinco.push({num: texto, conf: Math.min(...tramo.map(x => x.conf)),
       x0: Math.min(...tramo.map(x => x.b.x0)), y0: Math.min(...tramo.map(x => x.b.y0)),
       x1: Math.max(...tramo.map(x => x.b.x1)), y1: Math.max(...tramo.map(x => x.b.y1))});
   };
   for (const bl of data.blocks || []) for (const pa of bl.paragraphs || []) for (const li of pa.lines || []) {
+    const todo = (li.words || []).map(q => q.text).join("");
+    const cifras = (todo.match(/\d/g) || []).length;
+    if (cifras >= 5) {
+      /* Caja ajustada a las cifras: la caja de la línea entera suele incluir adornos o letra de alrededor */
+      let sim = (li.words || []).flatMap(q => q.symbols || []).filter(q => /[\d>]/.test(q.text));
+      const med = v => v.slice().sort((a, b) => a - b)[v.length >> 1];
+      let d = null;
+      if (sim.length >= 5) { const am = med(sim.map(q => q.bbox.y1 - q.bbox.y0)); sim = sim.filter(q => { const a = q.bbox.y1 - q.bbox.y0; return a > am * 0.5 && a < am * 1.8; });
+        d = {alto: am, x0: Math.min(...sim.map(q => q.bbox.x0)), x1: Math.max(...sim.map(q => q.bbox.x1)), y0: Math.min(...sim.map(q => q.bbox.y0)), y1: Math.max(...sim.map(q => q.bbox.y1))}; }
+      lineas.push({cifras, d, x0: li.bbox.x0, y0: li.bbox.y0, x1: li.bbox.x1, y1: li.bbox.y1});
+    }
     let tramo = [];
     for (const pal of li.words || []) {
       const d = pal.text.replace(/^N[º°o.:]*/i, "").replace(/[\s.,·'’:-]/g, "");
@@ -286,82 +305,215 @@ async function lee(canvas){
       if (!/^\d+$/.test(d) || pal.confidence < 55) { cierra(tramo); tramo = []; continue; }
       const ant = tramo[tramo.length - 1];
       if (ant) { const altoAnt = ant.b.y1 - ant.b.y0;
-        if (b.x0 - ant.b.x1 > altoAnt * 0.9 || alto < altoAnt * 0.7 || alto > altoAnt * 1.4) { cierra(tramo); tramo = []; } }
+        if (b.x0 - ant.b.x1 > altoAnt * 1.5 || alto < altoAnt * 0.7 || alto > altoAnt * 1.4) { cierra(tramo); tramo = []; } }
       tramo.push({d, b, conf: pal.confidence});
     }
     cierra(tramo);
   }
-  /* El número del décimo es, con diferencia, la cifra más grande: se descartan códigos postales y similares */
-  const mayor = Math.max(0, ...cand.map(c => c.y1 - c.y0));
-  const buenos = cand.filter(c => c.y1 - c.y0 >= mayor * 0.6).slice(0, 6);
-  /* Segunda lectura de cada número, recortado y solo con cifras. Si no sale lo mismo, la lectura no se da por buena:
-     en las pruebas esto elimina los números mal leídos a cambio de rechazar alguno correcto. */
-  if (buenos.length) {
-    await w.setParameters({tessedit_pageseg_mode: "7", tessedit_char_whitelist: "0123456789"});
-    try { for (const c of buenos) { const r = await w.recognize(recorta(canvas, c), {}, {text: true}); c.seguro = r.data.text.replace(/\D/g, "") === c.num; } }
-    finally { await w.setParameters({tessedit_pageseg_mode: "11", tessedit_char_whitelist: ""}); }
+  lineas.sort((a, b) => b.cifras - a.cifras);
+  return {cinco, lineas};
+}
+const aux = [document.createElement("canvas"), document.createElement("canvas")];
+/* Copia de la imagen a otro tamaño; con gris, además en blanco y negro y con el contraste estirado */
+function prepara(src, k, gris){
+  const c = aux[gris ? 1 : 0]; c.width = Math.max(8, Math.round(src.width * k)); c.height = Math.max(8, Math.round(src.height * k));
+  const x = c.getContext("2d", {willReadFrequently: true}); x.imageSmoothingQuality = "high"; x.drawImage(src, 0, 0, c.width, c.height);
+  if (!gris) return c;
+  const im = x.getImageData(0, 0, c.width, c.height), a = im.data, h = new Uint32Array(256), n = a.length / 4;
+  for (let i = 0; i < a.length; i += 4) { const g = (a[i] * 77 + a[i + 1] * 150 + a[i + 2] * 29) >> 8; a[i] = g; h[g]++; }
+  let lo = 0, hi = 255, t = 0;
+  for (let i = 0; i < 256; i++) { t += h[i]; if (t > n * 0.02) { lo = i; break; } }
+  t = 0; for (let i = 255; i >= 0; i--) { t += h[i]; if (t > n * 0.02) { hi = i; break; } }
+  const f = 255 / Math.max(1, hi - lo);
+  for (let i = 0; i < a.length; i += 4) { const g = Math.max(0, Math.min(255, (a[i] - lo) * f)); a[i] = a[i + 1] = a[i + 2] = g; }
+  x.putImageData(im, 0, 0); return c;
+}
+const tira = document.createElement("canvas");
+function recorta(src, x, y, an, al, alto){
+  x = Math.max(0, Math.round(x)); y = Math.max(0, Math.round(y)); an = Math.min(src.width - x, Math.round(an)); al = Math.min(src.height - y, Math.round(al));
+  const k = alto / al; tira.width = Math.max(8, Math.round(an * k)); tira.height = alto;
+  const g = tira.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(src, x, y, an, al, 0, 0, tira.width, tira.height);
+  return {x, y, k};
+}
+
+/* ---- Línea de código ----
+   Los décimos preimpresos llevan abajo, junto al código de barras, una línea pensada para lectura automática:
+       5102604130>0690863284   =   5 · sorteo 102 · año 6 · fracción 04 · serie 130  >  0 · número 69086 · 4 cifras de control
+   Está en letra limpia sobre blanco y se lee mucho mejor que el número grande, que va en letra hueca sobre un fondo de líneas.
+   Formato deducido de un décimo real de 2026; si no encaja, se recurre al número grande. */
+const SORTEO = R.codigoSorteo || "";
+const RE_SORTEO = SORTEO ? new RegExp("\\d" + SORTEO + "\\d{5}\\d?>0\\d{9}") : null;
+const RE_SIN_SIGNO = SORTEO ? new RegExp("\\d" + SORTEO + "\\d{5}\\d?0(\\d{5})\\d{4}") : null;
+/* Dónde cae el décimo entero respecto a la línea de código, en anchos de esa línea (medido sobre un décimo real) */
+function poliDecimo(g, ang){
+  const co = Math.cos(ang), si = Math.sin(ang);
+  return [[-0.87, -1.14], [1.18, -1.14], [1.18, 0.125], [-0.87, 0.125]].map(([dx, dy]) => [g.x0 + (dx * co - dy * si) * g.W, g.yc + (dx * si + dy * co) * g.W]);
+}
+/* La primera pasada sitúa las cosas solo a ojo. Aquí se amplía una zona de la imagen y se vuelve a pasar,
+   para tener la línea de código bien delimitada (y a buen tamaño) antes de leerla. */
+const lupa = document.createElement("canvas");
+async function afina(w, src, rc){
+  const x = Math.max(0, Math.round(rc.x0)), y = Math.max(0, Math.round(rc.y0)), x1 = Math.min(src.width, Math.round(rc.x1)), y1 = Math.min(src.height, Math.round(rc.y1));
+  if (x1 - x < 30 || y1 - y < 10) return [];
+  const k = Math.min(3, 1800 / (x1 - x));
+  lupa.width = Math.round((x1 - x) * k); lupa.height = Math.round((y1 - y) * k);
+  const g = lupa.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(src, x, y, x1 - x, y1 - y, 0, 0, lupa.width, lupa.height);
+  return (await pasada(w, lupa)).lineas.filter(F => F.cifras >= 12 && F.d).map(F => ({alto: F.d.alto / k, x0: x + F.d.x0 / k, y0: y + F.d.y0 / k, x1: x + F.d.x1 / k, y1: y + F.d.y1 / k}));
+}
+async function leeCodigo(w, src, L){
+  const a = L.alto, lect = [];
+  await w.setParameters({tessedit_pageseg_mode: "7", tessedit_char_whitelist: "0123456789>"});
+  try {
+    /* Dos lecturas de la misma tira a distinto tamaño: solo vale si las dos dan el mismo número */
+    for (const cifra of [40, 64]) {
+      const al = L.y1 - L.y0 + a * 0.8, o = recorta(src, L.x0 - a * 1.5, L.y0 - a * 0.4, L.x1 - L.x0 + a * 3, al, Math.round(al * cifra / a));
+      const {data} = await w.recognize(tira, {}, {blocks: true, text: true});
+      const t = (data.text || "").replace(/\s/g, "");
+      let m = t.match(/>0(\d{5})\d{4}/), delSorteo = RE_SORTEO ? RE_SORTEO.test(t) : true;
+      if (!m && RE_SIN_SIGNO) { m = t.match(RE_SIN_SIGNO); delSorteo = !!m; }
+      if (!m) { lect.push(null); continue; }
+      let g = null, ang = 0;
+      for (const bl of data.blocks || []) for (const pa of bl.paragraphs || []) for (const li of pa.lines || []) {
+        if (li.baseline) { const a = Math.atan2(li.baseline.y1 - li.baseline.y0, li.baseline.x1 - li.baseline.x0); if (Math.abs(a) < 0.6) ang = a; }
+        for (const pal of li.words || []) { const i = pal.text.search(/\d{10}\d?>/); if (i < 0) continue;
+          /* Ancho de letra medido entre la 2.ª y la 20.ª cifra: las de los extremos se pegan a los cuadrados negros que flanquean la línea */
+          const sim = pal.symbols || [], s1 = sim[i + 1], s2 = sim[i + 19], centro = q => (q.bbox.x0 + q.bbox.x1) / 2;
+          let cw = (pal.bbox.x1 - pal.bbox.x0) / pal.text.length, xi = pal.bbox.x0 + i * cw, yc = (pal.bbox.y0 + pal.bbox.y1) / 2;
+          if (sim.length === pal.text.length && s1 && s2) { cw = (centro(s2) - centro(s1)) / 18; xi = centro(s1) - 1.5 * cw; yc = (s1.bbox.y0 + s1.bbox.y1 + s2.bbox.y0 + s2.bbox.y1) / 4; }
+          g = {x0: o.x + xi / o.k, W: 21 * cw / o.k, yc: o.y + yc / o.k}; }
+      }
+      if (!g) g = {x0: L.x0, W: L.x1 - L.x0, yc: (L.y0 + L.y1) / 2};
+      lect.push({num: m[1], delSorteo, g, ang});
+    }
+  } finally { await w.setParameters({tessedit_pageseg_mode: "11", tessedit_char_whitelist: ""}); }
+  const [l1, l2] = lect, uno = l1 || l2;
+  if (!uno) return null;
+  const seguro = !!(l1 && l2 && l1.num === l2.num);
+  return {num: uno.num, tipo: "codigo", seguro, otroSorteo: seguro && !(l1.delSorteo && l2.delSorteo), poli: poliDecimo(uno.g, uno.ang), g: uno.g, alto: a};
+}
+/* Segunda y tercera lectura del número grande, recortado muy justo (con margen se cuelan los rótulos de alrededor) */
+async function confirmaNumero(w, src, c){
+  const h = c.y1 - c.y0;
+  await w.setParameters({tessedit_pageseg_mode: "7", tessedit_char_whitelist: "0123456789"});
+  try {
+    for (const alto of [58, 96]) {
+      recorta(src, c.x0 - h * 0.1, c.y0 - h * 0.1, c.x1 - c.x0 + h * 0.2, h * 1.2, alto);
+      const r = await w.recognize(tira, {}, {text: true});
+      if ((r.data.text || "").replace(/\D/g, "") !== c.num) return false;
+    }
+    return true;
+  } finally { await w.setParameters({tessedit_pageseg_mode: "11", tessedit_char_whitelist: ""}); }
+}
+/* Busca décimos en una imagen. Primero la línea de código (a tamaño grande); si no aparece, el número grande,
+   empezando por la imagen muy reducida: en pequeño solo se lee la cifra grande y la letra menuda no se cuela.
+   Devuelve {buenos, dudosos}; cada hallazgo lleva num, tipo y poli (cuatro esquinas en coordenadas de src). */
+async function busca(src, plan){
+  const w = await cargaLector(), lado0 = Math.max(src.width, src.height);
+  let dudosos = [];
+  const vistas = new Map();
+  for (const lado of plan.codigo) {
+    const k = Math.min(2, lado / lado0), p = await pasada(w, prepara(src, k, false)), hall = [];
+    vistas.set(Math.round(src.width * k), p.cinco);
+    /* Dónde ampliar: alrededor de cada línea con muchas cifras y, además, debajo del conjunto de rótulos con cifras
+       (fecha, número grande, sorteo), que es donde cae la línea de código aunque en esta pasada no se haya visto */
+    const zonas = p.lineas.filter(L => L.cifras >= 12).slice(0, 2).map(L => { const an = (L.x1 - L.x0) / k, al = (L.y1 - L.y0) / k;
+      return {x0: L.x0 / k - an * 0.3, y0: L.y0 / k - al * 1.5, x1: L.x1 / k + an * 0.3, y1: L.y1 / k + al * 1.5}; });
+    if (p.lineas.length) { const U = {x0: Math.min(...p.lineas.map(L => L.x0)) / k, y0: Math.min(...p.lineas.map(L => L.y0)) / k, x1: Math.max(...p.lineas.map(L => L.x1)) / k, y1: Math.max(...p.lineas.map(L => L.y1)) / k}, an = U.x1 - U.x0;
+      zonas.push({x0: U.x0 - an * 0.25, y0: U.y0 - an * 0.2, x1: U.x1 + an * 0.55, y1: Math.max(U.y1 + (U.y1 - U.y0) * 1.3, U.y0 + an * 1.4)}); }
+    for (const z of zonas) {
+      for (const D of (await afina(w, src, z)).slice(0, 2)) { const c = await leeCodigo(w, src, D); if (c) hall.push(c); }
+      if (hall.some(c => c.seguro)) return {buenos: hall.filter(c => c.seguro), dudosos: hall.filter(c => !c.seguro)};
+    }
+    if (!dudosos.length) dudosos = hall;
   }
-  return buenos;
+  const hechos = new Set(), mx = src.width * 0.012, my = src.height * 0.012;
+  for (const lado of plan.numero) {
+    const k = Math.min(1, lado / lado0), clave = Math.round(src.width * k);
+    if (hechos.has(clave)) continue; hechos.add(clave);
+    for (const gris of plan.gris ? [false, true] : [false]) {
+      let cand = (!gris && vistas.has(clave) ? vistas.get(clave) : (await pasada(w, prepara(src, k, gris))).cinco).map(c => ({...c, x0: c.x0 / k, y0: c.y0 / k, x1: c.x1 / k, y1: c.y1 / k}));
+      const mayor = Math.max(0, ...cand.map(c => c.y1 - c.y0));
+      cand = cand.filter(c => c.y1 - c.y0 >= Math.max(mayor * 0.6, plan.altoMin || 0)).slice(0, 4);
+      if (!cand.length) continue;
+      for (const c of cand) {
+        /* Un número que toca el borde puede estar cortado (un 6 a medias se lee como un 5): no se da por bueno */
+        c.cortado = c.x0 < mx || c.y0 < my || c.x1 > src.width - mx || c.y1 > src.height - my;
+        c.seguro = !c.cortado && await confirmaNumero(w, src, c);
+        const m = (c.y1 - c.y0) * 0.35; c.tipo = "numero";
+        c.poli = [[c.x0 - m, c.y0 - m], [c.x1 + m, c.y0 - m], [c.x1 + m, c.y1 + m], [c.x0 - m, c.y1 + m]];
+      }
+      const buenos = cand.filter(c => c.seguro);
+      if (buenos.length) return {buenos, dudosos: cand.filter(c => !c.seguro)};
+      if (!dudosos.length) dudosos = cand;
+    }
+  }
+  return {buenos: [], dudosos};
 }
-const recorte = document.createElement("canvas");
-function recorta(src, c){
-  const h = c.y1 - c.y0, m = h * 0.4, sx = Math.max(0, c.x0 - m), sy = Math.max(0, c.y0 - m);
-  const sw = Math.min(src.width - sx, c.x1 - c.x0 + 2 * m), sh = Math.min(src.height - sy, h + 2 * m), k = 64 / h;
-  recorte.width = Math.round(sw * k); recorte.height = Math.round(sh * k);
-  const x = recorte.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(src, sx, sy, sw, sh, 0, 0, recorte.width, recorte.height);
-  return recorte;
-}
+const PLAN_FOTO = {codigo: [2000, 1100], numero: [500, 1000, 2000], gris: true};
+const PLAN_VIVO = {codigo: [1920], numero: [640, 1280, 1920], gris: false};
+const conLimite = (promesa, ms) => Promise.race([promesa, new Promise((_, mal) => setTimeout(() => mal(new Error("tiempo agotado")), ms))]);
 
 /* ---------- Visor: un único canvas con la imagen y los recuadros encima ---------- */
 const lienzo = $("lienzo"), ctx = lienzo.getContext("2d"), video = $("video");
 const proc = document.createElement("canvas"), pctx = proc.getContext("2d", {willReadFrequently: true});
 const COLOR = {ok: "#22c55e", ko: "#ef4444", espera: "#f59e0b", leyendo: "#ffffff", dudoso: "#ffffff"};
-let cajas = [];   // {num, clase, corto, x0,y0,x1,y1} en coordenadas del lienzo
 function encaja(ancho, alto, maximo){ const k = Math.min(1, maximo / Math.max(ancho, alto)); return [Math.round(ancho * k), Math.round(alto * k)]; }
-function pintaCajas(){
+/* Dibuja un recuadro (cuatro esquinas, ya en coordenadas del lienzo) con su etiqueta encima */
+function recuadro(pts, clase, texto){
   const u = Math.max(lienzo.width, lienzo.height) / 320;
+  const traza = () => { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.stroke(); };
+  ctx.lineJoin = "round"; ctx.setLineDash(clase === "leyendo" || clase === "dudoso" ? [u * 4, u * 3] : []);
+  ctx.lineWidth = u * 3.4; ctx.strokeStyle = "rgba(0,0,0,.55)"; traza();
+  ctx.lineWidth = u * 2.2; ctx.strokeStyle = COLOR[clase]; traza();
+  ctx.setLineDash([]);
   ctx.textBaseline = "middle"; ctx.font = "700 " + Math.round(u * 9) + "px 'Barlow Condensed','Arial Narrow',sans-serif";
-  for (const c of cajas) {
-    const m = (c.y1 - c.y0) * 0.35, x = c.x0 - m, y = c.y0 - m, an = c.x1 - c.x0 + 2 * m, al = c.y1 - c.y0 + 2 * m;
-    ctx.lineJoin = "round"; ctx.setLineDash(c.clase === "leyendo" || c.clase === "dudoso" ? [u * 4, u * 3] : []);
-    ctx.lineWidth = u * 3.2; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.strokeRect(x, y, an, al);
-    ctx.lineWidth = u * 2; ctx.strokeStyle = COLOR[c.clase]; ctx.strokeRect(x, y, an, al);
-    ctx.setLineDash([]);
-    const texto = c.clase === "leyendo" ? "leyendo…" : c.clase === "dudoso" ? "no lo leo bien" : c.num + " · " + c.corto;
-    const ta = ctx.measureText(texto).width + u * 6, th = u * 13;
-    let tx = Math.max(0, Math.min(x - u, lienzo.width - ta)), ty = y - th - u * 1.5; if (ty < 0) ty = y + al + u * 1.5;
-    ctx.fillStyle = COLOR[c.clase]; ctx.fillRect(tx, ty, ta, th);
-    ctx.fillStyle = "#0a0f1c"; ctx.fillText(texto, tx + u * 3, ty + th / 2 + u * 0.5);
-  }
+  const ta = ctx.measureText(texto).width + u * 6, th = u * 13;
+  const x = Math.min(...pts.map(q => q[0])), y = Math.min(...pts.map(q => q[1])), yb = Math.max(...pts.map(q => q[1]));
+  const tx = Math.max(0, Math.min(x, lienzo.width - ta)); let ty = y - th - u * 1.5; if (ty < 0) ty = Math.min(lienzo.height - th, yb + u * 1.5);
+  ctx.fillStyle = COLOR[clase]; ctx.fillRect(tx, ty, ta, th);
+  ctx.fillStyle = "#0a0f1c"; ctx.fillText(texto, tx + u * 3, ty + th / 2 + u * 0.5);
 }
 function ajustaVisor(ancho, alto){ lienzo.width = ancho; lienzo.height = alto; $("visor").style.aspectRatio = ancho + " / " + alto; $("reposo").hidden = true; }
+/* Cartel fijo con el último veredicto: sigue a la vista aunque la cámara se mueva y se pierda el décimo un momento */
+function cartel(clase, texto){
+  const c = $("cartel"); c.hidden = !clase; c.textContent = texto || ""; c.dataset.clase = clase || "";
+  $("visor").dataset.clase = clase || "";
+}
+const OTRO_SORTEO = "no parece del sorteo de Navidad de 2026";
 
 /* ---------- Foto ---------- */
 $("foto").addEventListener("change", async ev => {
   const f = ev.target.files && ev.target.files[0]; ev.target.value = "";
   if (!f) return;
-  paraCamara();
+  paraCamara(); cartel();
   try {
     let img;
     try { img = await createImageBitmap(f); }
     catch (e) { img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = mal; i.src = URL.createObjectURL(f); }); }
-    const [an, al] = encaja(img.width, img.height, 1800);
+    const [an, al] = encaja(img.width, img.height, 2000);
     proc.width = an; proc.height = al; pctx.drawImage(img, 0, 0, an, al);
-    ajustaVisor(an, al); ctx.drawImage(proc, 0, 0); cajas = [];
-    di("Leyendo el número…");
-    const cand = await lee(proc);
+    ajustaVisor(an, al); ctx.drawImage(proc, 0, 0);
+    di("Leyendo el décimo…");
+    const r = await busca(proc, PLAN_FOTO);
     ctx.drawImage(proc, 0, 0);
-    if (!cand.length) { di("No encuentro un número de cinco cifras en la foto. Acércate más, evita reflejos o escríbelo abajo.", true); return; }
-    cajas = cand.map(c => { if (!c.seguro) return {...c, clase: "dudoso"}; const v = apunta(c.num); return {...c, clase: v.clase, corto: v.corto}; });
-    pintaCajas();
-    const bien = cand.filter(c => c.seguro), mal = cand.length - bien.length;
-    if (!bien.length) di("Veo un número pero no lo leo con seguridad. Repite la foto más cerca y con buena luz, o escríbelo abajo.", true);
-    else di((bien.length === 1 ? "Leído el " + bien[0].num + ". Comprueba que coincide con tu décimo." : "Leídos " + bien.length + " números. Comprueba que coinciden con tus décimos.") + (mal ? " Hay " + (mal === 1 ? "otro número que no leo" : "otros " + mal + " que no leo") + " con seguridad." : ""));
+    if (!r.buenos.length && !r.dudosos.length) { di("No encuentro el número en la foto. Que se vea el décimo entero, sin reflejos, o escríbelo abajo.", true); return; }
+    const leidos = [];
+    for (const h of r.buenos) {
+      if (h.otroSorteo) { recuadro(h.poli, "dudoso", h.num + " · " + OTRO_SORTEO); continue; }
+      const v = apunta(h.num); recuadro(h.poli, v.clase, h.num + " · " + v.corto); leidos.push(h.num);
+    }
+    for (const h of r.dudosos) recuadro(h.poli, "dudoso", "no lo leo bien");
+    if (leidos.length) di((leidos.length === 1 ? "Leído el " + leidos[0] + ". Comprueba que coincide con tu décimo." : "Leídos " + leidos.length + " números. Comprueba que coinciden con tus décimos."));
+    else if (r.buenos.length) di("He leído el " + r.buenos[0].num + ", pero el código del décimo " + OTRO_SORTEO + ". Si lo es, escribe el número abajo.", true);
+    else di("Veo un número pero no lo leo con seguridad. Repite la foto más cerca y con buena luz, o escríbelo abajo.", true);
   } catch (e) { di("No he podido leer la imagen: " + (e && e.message || e) + ".", true); }
 });
 
 /* ---------- Cámara en directo ---------- */
-let flujo = null, enVivo = false, racha = new Map(), vacias = 0;
+let flujo = null, enVivo = false, pasadas = 0, votos = [];
+let firme = null;   // último décimo dado por bueno: {num, tipo, poli, visto, clase, corto}
+let tent = null;    // lectura reciente todavía sin confirmar
+const zona = document.createElement("canvas");
 async function usaCamara(){
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { di("Este navegador no da acceso a la cámara. Usa «Foto del décimo».", true); return; }
   try {
@@ -372,44 +524,89 @@ async function usaCamara(){
     return;
   }
   video.srcObject = flujo; await video.play().catch(() => {});
-  enVivo = true; racha = new Map(); vacias = 0; cajas = [];
+  enVivo = true; pasadas = 0; votos = []; firme = null; tent = null; cartel();
   $("btn-camara").hidden = true; $("btn-parar").hidden = false; $("en-vivo").hidden = false;
   requestAnimationFrame(pintaVideo); bucleLectura();
 }
 function paraCamara(){
   enVivo = false;
   if (flujo) { flujo.getTracks().forEach(t => t.stop()); flujo = null; video.srcObject = null; }
-  $("btn-camara").hidden = false; $("btn-parar").hidden = true; $("en-vivo").hidden = true;
+  $("btn-camara").hidden = false; $("btn-parar").hidden = true; $("en-vivo").hidden = true; $("tecnico").textContent = "";
 }
 function pintaVideo(){
   if (!enVivo) return;
   if (video.videoWidth) {
     const [an, al] = encaja(video.videoWidth, video.videoHeight, 1280);
     if (lienzo.width !== an || lienzo.height !== al || !$("reposo").hidden) ajustaVisor(an, al);
-    ctx.drawImage(video, 0, 0, an, al); pintaCajas();
+    ctx.drawImage(video, 0, 0, an, al);
+    /* El recuadro solo se pinta si el décimo se ha visto hace poco: si no, estaría en un sitio que ya no es. El cartel de abajo sí se queda. */
+    const f = an / (proc.width || an), ahora = performance.now(), aLienzo = poli => poli.map(([x, y]) => [x * f, y * f]);
+    if (firme && ahora - firme.visto < 3000) recuadro(aLienzo(firme.poli), firme.clase, firme.num + " · " + firme.corto);
+    else if (tent && ahora - tent.visto < 3000) recuadro(aLienzo(tent.poli), "leyendo", "leyendo…");
   }
   requestAnimationFrame(pintaVideo);
 }
+/* Vuelve a buscar solo alrededor de donde estaba el décimo: es mucho más rápido que repasar toda la imagen */
+async function buscaCerca(s){
+  if (s.tipo === "codigo") {
+    /* Se sabe dónde estaba el décimo: se amplía solo esa zona y se vuelve a leer la línea de código */
+    const w = await cargaLector(), hall = [], px = s.poli.map(q => q[0]), py = s.poli.map(q => q[1]);
+    const ax = (Math.max(...px) - Math.min(...px)) * 0.12, ay = (Math.max(...py) - Math.min(...py)) * 0.12;
+    for (const D of (await afina(w, proc, {x0: Math.min(...px) - ax, y0: Math.min(...py) - ay, x1: Math.max(...px) + ax, y1: Math.max(...py) + ay})).slice(0, 2)) { const c = await leeCodigo(w, proc, D); if (c) hall.push(c); }
+    return {buenos: hall.filter(c => c.seguro), dudosos: hall.filter(c => !c.seguro)};
+  }
+  const xs = s.poli.map(q => q[0]), ys = s.poli.map(q => q[1]);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const mx = (x1 - x0) * (s.tipo === "codigo" ? 0.2 : 0.8), my = (y1 - y0) * (s.tipo === "codigo" ? 0.2 : 1.5);
+  x0 = Math.max(0, Math.round(x0 - mx)); y0 = Math.max(0, Math.round(y0 - my)); x1 = Math.min(proc.width, Math.round(x1 + mx)); y1 = Math.min(proc.height, Math.round(y1 + my));
+  if (x1 - x0 < 40 || y1 - y0 < 20) return null;
+  zona.width = x1 - x0; zona.height = y1 - y0; zona.getContext("2d").drawImage(proc, x0, y0, zona.width, zona.height, 0, 0, zona.width, zona.height);
+  const r = await busca(zona, s.tipo === "codigo" ? {codigo: [1400], numero: []} : {codigo: [], numero: [360, 720], altoMin: (Math.max(...ys) - Math.min(...ys)) * 0.3});
+  const mueve = h => ({...h, poli: h.poli.map(([x, y]) => [x + x0, y + y0])});
+  return {buenos: r.buenos.map(mueve), dudosos: r.dudosos.map(mueve)};
+}
 async function bucleLectura(){
-  try { await cargaLector(); if (enVivo) di("Enseña el décimo y mantenlo quieto un momento."); }
+  const guia = "Enseña el décimo entero. Tiene que verse la línea de cifras de abajo.";
+  try { await cargaLector(); if (enVivo) di(guia); }
   catch (e) { di("No he podido cargar el lector de números: " + (e && e.message || e) + ". Puedes escribir el número abajo.", true); paraCamara(); return; }
   while (enVivo) {
     if (!video.videoWidth || document.hidden) { await new Promise(r => setTimeout(r, 300)); continue; }
-    const [an, al] = encaja(video.videoWidth, video.videoHeight, 1280);
+    const [an, al] = encaja(video.videoWidth, video.videoHeight, 1920);
     proc.width = an; proc.height = al; pctx.drawImage(video, 0, 0, an, al);
-    let cand = [];
-    try { cand = await lee(proc); } catch (e) { di("El lector ha fallado: " + (e && e.message || e) + ".", true); paraCamara(); return; }
+    const ahora = performance.now();
+    let r = null;
+    try {
+      const semilla = [firme, tent].filter(s => s && ahora - s.visto < 2500).sort((a, b) => b.visto - a.visto)[0];
+      if (semilla) r = await conLimite(buscaCerca(semilla), 20000);
+      if (!r || !r.buenos.length) r = await conLimite(busca(proc, PLAN_VIVO), 30000);
+    } catch (e) {
+      /* Si el lector se cuelga o falla, se descarta y se crea otro */
+      const viejo = lector; lector = null; if (viejo) viejo.then(w => w.terminate()).catch(() => {});
+      di("El lector se ha atascado y lo estoy reiniciando…", true);
+      await new Promise(r => setTimeout(r, 500));
+      try { await cargaLector(); if (enVivo) di(guia); }
+      catch (e2) { di("No he podido reiniciar el lector: " + (e2 && e2.message || e2) + ". Escribe el número abajo.", true); paraCamara(); return; }
+      continue;
+    }
     if (!enVivo) return;
-    /* Un número solo se da por bueno si sale igual en dos lecturas seguidas */
-    const ahora = new Map();
-    cand.forEach(c => { if (c.seguro) ahora.set(c.num, (racha.get(c.num) || 0) + 1); });
-    racha = ahora;
-    if (cand.length) { vacias = 0;
-      cajas = cand.map(c => { if (!(racha.get(c.num) >= 2)) return {...c, clase: "leyendo"}; const v = apunta(c.num); return {...c, clase: v.clase, corto: v.corto}; });
-      const firmes = cajas.filter(c => c.clase !== "leyendo");
-      if (firmes.length) di(firmes.map(c => c.num + ": " + c.corto).join(" · "));
-    } else if (++vacias >= 2) { cajas = []; }
-    await new Promise(r => setTimeout(r, 120));
+    pasadas++;
+    const h = r.buenos.sort((a, b) => (a.tipo === "codigo" ? 0 : 1) - (b.tipo === "codigo" ? 0 : 1))[0];
+    if (h) {
+      votos.push({num: h.num, t: ahora}); votos = votos.filter(v => ahora - v.t < 8000);
+      if (firme && firme.num === h.num) { firme.poli = h.poli; firme.tipo = h.tipo; firme.g = h.g; firme.visto = ahora; }
+      /* Un número nuevo solo se da por bueno cuando sale igual en dos lecturas */
+      else if (votos.filter(v => v.num === h.num).length >= 2) {
+        const v = h.otroSorteo ? {clase: "dudoso", corto: OTRO_SORTEO, titulo: "el código del décimo " + OTRO_SORTEO} : apunta(h.num);
+        firme = {num: h.num, tipo: h.tipo, poli: h.poli, g: h.g, visto: ahora, clase: v.clase, corto: v.corto}; tent = null;
+        cartel(v.clase, h.num + " · " + v.corto); di(h.num + ": " + v.titulo.toLowerCase() + ".", !!h.otroSorteo);
+      } else tent = {num: h.num, tipo: h.tipo, poli: h.poli, g: h.g, visto: ahora};
+    } else if (firme) {
+      /* Aunque la lectura no llegue a ser segura, sirve para seguir al décimo si se mueve */
+      const m = r.dudosos.find(d => d.num === firme.num); if (m) { firme.poli = m.poli; firme.g = m.g; firme.tipo = m.tipo; firme.visto = ahora; }
+    }
+    if (firme && ahora - firme.visto > 20000) { firme = null; cartel(); di(guia); }
+    $("tecnico").textContent = "Lecturas: " + pasadas + " · última: " + (h ? h.num + (h.tipo === "codigo" ? " (línea de código)" : " (número grande)") : r.dudosos.length ? "dudosa" : "nada");
+    await new Promise(r => setTimeout(r, 80));
   }
 }
 $("btn-camara").addEventListener("click", usaCamara);
