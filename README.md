@@ -12,23 +12,16 @@ No hay paso de compilación, así que no hace falta ningún Action:
 
 La cámara en directo necesita HTTPS, que Pages ya da.
 
-## Actualizar los resultados
+## De dónde salen los premios
 
-Los premios están en `index.html`, en el bloque `<script type="application/json" id="datos">`:
+1. **En directo.** Cada minuto la página descarga `https://api-loteria.pabloclementeperez.com/output/LoteriaNavidad.json` (campo `fuente` de los datos). Es el JSON público del proyecto [pclemente/NumerosLoteriaNavidad](https://github.com/pclemente/NumerosLoteriaNavidad): no es oficial, toma los premios de RTVE y se regenera cada cinco minutos el día del sorteo. Tiene la forma `{número: euros por billete de diez décimos}`.
+2. **Guardados.** Si esa descarga falla, se usan los premios escritos en `index.html`, en el bloque `<script type="application/json" id="datos">`. La cabecera de la página dice cuál de los dos se está usando.
 
-```json
-{"actualizado":"12:47 del 22 de diciembre de 2026","sorteoTerminado":false,"pedreaCompleta":false,
- "codigoSorteo":"1026",
- "gordo":"11076","segundo":"41078","tercero":null,
- "cuartos":["83256","63042"],
- "quintos":["46081","80438","94529","91256","09445","54028","68127","42599"],
- "pedrea":[]}
-```
+Loterías y Apuestas del Estado no tiene API abierta. Su servicio interno (`/servicios/premioDecimoWeb?idsorteo=…`) devolvía un código de error (`E020`) durante el sorteo de 2026.
 
-- Los números van como texto de cinco cifras, con los ceros a la izquierda.
-- `pedrea` es la lista de los 1.794 números de 100 € por décimo. Cuando esté entera, pon `pedreaCompleta` a `true`.
-- Aproximaciones, centenas, terminaciones y reintegro se calculan solos a partir de esos datos, y los premios se acumulan.
-- Mientras falte algún dato, un número sin premio se marca en ámbar y no en rojo.
+De la descarga se sacan los premios mayores (por importe) y la pedrea (lo que sobra al aplicar las reglas). Aproximaciones, centenas, terminaciones y reintegro se calculan en la página, con los premios acumulados. Si algún número de la fuente no cuadra con esas reglas, la descarga se descarta entera. A las 12:49 del 22 de diciembre de 2026 las reglas reproducían los 100.000 números de la fuente sin ninguna diferencia.
+
+Mientras falte algún dato, un número sin premio se marca en ámbar y no en rojo.
 
 ## Cómo lee el número
 
