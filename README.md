@@ -17,10 +17,10 @@ La cámara en directo necesita HTTPS, que Pages ya da.
 Los premios están en `index.html`, en el bloque `<script type="application/json" id="datos">`:
 
 ```json
-{"actualizado":"12:00 del 22 de diciembre de 2026","sorteoTerminado":false,"pedreaCompleta":false,
+{"actualizado":"12:47 del 22 de diciembre de 2026","sorteoTerminado":false,"pedreaCompleta":false,
  "codigoSorteo":"1026",
  "gordo":"11076","segundo":"41078","tercero":null,
- "cuartos":["83256"],
+ "cuartos":["83256","63042"],
  "quintos":["46081","80438","94529","91256","09445","54028","68127","42599"],
  "pedrea":[]}
 ```
