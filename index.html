@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comprobador de décimos con cámara</title>
+<meta name="claude:search" content="Comprobador de décimos de la Lotería de Navidad de España. Enseñas el décimo a la cámara o subes una foto, la página lee el número de cinco cifras en el propio navegador y lo enmarca en verde si tiene premio, en rojo si no y en ámbar si aún faltan datos del sorteo. También permite teclear el número. Escáner de lotería, lector OCR de décimos.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* Plan: herramienta de una columna, primero el visor y debajo lo que se ha leído. Tinta azul marino sobre papel frío; verde, rojo y ámbar solo para el veredicto. */
+:root{--papel:#f3f5f9;--tarjeta:#fff;--tinta:#14213d;--suave:#55617a;--linea:#d3dae6;--acento:#0b4ea2;--ok:#0d7a43;--ko:#b3261e;--espera:#8a5800;
+--f-num:"Barlow Condensed","Arial Narrow",sans-serif;--f-txt:"Barlow",system-ui,-apple-system,"Segoe UI",sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--papel:#0e1525;--tarjeta:#161f35;--tinta:#e9edf6;--suave:#9ba7c0;--linea:#28344e;--acento:#86b4ff;--ok:#4fd28d;--ko:#ff8279;--espera:#f2b84b}}
+:root[data-theme="dark"]{color-scheme:dark;--papel:#0e1525;--tarjeta:#161f35;--tinta:#e9edf6;--suave:#9ba7c0;--linea:#28344e;--acento:#86b4ff;--ok:#4fd28d;--ko:#ff8279;--espera:#f2b84b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--papel);color:var(--tinta);font:400 16px/1.5 var(--f-txt)}
+main{max-width:720px;margin:0 auto;padding:20px 16px 48px;display:flex;flex-direction:column;gap:20px}
+h1,h2{font-family:var(--f-num);font-weight:700;margin:0;text-wrap:balance;line-height:1.05}
+h2{font-size:1.35rem;letter-spacing:.01em}
+p{margin:0}
+button,.boton{font:600 1rem var(--f-txt);border-radius:10px;border:1.5px solid var(--acento);background:var(--acento);color:var(--papel);padding:11px 16px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px}
+button.secundario,.boton.secundario{background:transparent;color:var(--acento)}
+button:focus-visible,.boton:focus-within,input:focus-visible{outline:3px solid var(--acento);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+.cabecera{display:flex;flex-direction:column;gap:8px}
+.cabecera h1{font-size:clamp(2rem,7vw,2.7rem)}
+.cabecera .sorteo{color:var(--suave);font-weight:500}
+.estado-datos{align-self:flex-start;border:1.5px solid var(--espera);color:var(--espera);border-radius:999px;padding:3px 12px;font-weight:600;font-size:.9rem}
+.estado-datos.completo{border-color:var(--ok);color:var(--ok)}
+</style>
+<header class="cabecera">
+  <h1>Comprobador de décimos</h1>
+  <p class="sorteo">Lotería de Navidad · sorteo del 22 de diciembre de 2026</p>
+  <p class="estado-datos" id="estado-datos"></p>
+</header>
+
+<style>
+.visor{position:relative;background:#0a0f1c;border-radius:14px;overflow:hidden;aspect-ratio:4/3;display:grid;place-items:center}
+.visor canvas{display:block;width:100%;height:100%;object-fit:contain}
+.visor video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
+.visor .reposo{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;color:#dfe6f5}
+.visor .reposo p{max-width:30ch}
+.decimo-dibujo{width:min(62%,280px);aspect-ratio:2/1;border:2px dashed #7e8db0;border-radius:8px;display:grid;grid-template-columns:1fr 1.1fr;align-items:center;gap:10px;padding:12px}
+.decimo-dibujo b{font:700 clamp(1.5rem,7vw,2.3rem)/1 var(--f-num);letter-spacing:.04em;border:3px solid #35c779;border-radius:6px;padding:6px 4px;color:#fff}
+.decimo-dibujo i{display:block;height:100%;border-radius:4px;background:repeating-linear-gradient(135deg,#27324e 0 8px,#1c2640 8px 16px)}
+.en-vivo{position:absolute;top:10px;left:10px;background:#b3261e;color:#fff;font-weight:600;font-size:.8rem;border-radius:999px;padding:2px 10px}
+.mandos{display:flex;flex-wrap:wrap;gap:10px}
+.mandos>*{flex:1 1 180px}
+.aviso{min-height:1.5em;color:var(--suave)}
+.aviso.error{color:var(--ko);font-weight:500}
+</style>
+<section aria-label="Visor" style="display:flex;flex-direction:column;gap:12px">
+  <div class="visor" id="visor">
+    <canvas id="lienzo" width="960" height="720" aria-label="Imagen del décimo con el número enmarcado"></canvas>
+    <video id="video" playsinline muted></video>
+    <div class="reposo" id="reposo">
+      <div class="decimo-dibujo" aria-hidden="true"><b>00000</b><i></i></div>
+      <p>Enseña el décimo a la cámara o hazle una foto. El número de cinco cifras tiene que verse entero y sin reflejos.</p>
+    </div>
+    <span class="en-vivo" id="en-vivo" hidden>Cámara activa</span>
+  </div>
+  <div class="mandos">
+    <button type="button" id="btn-camara">Usar la cámara</button>
+    <button type="button" id="btn-parar" class="secundario" hidden>Parar la cámara</button>
+    <label class="boton secundario" for="foto">Foto del décimo<input type="file" id="foto" accept="image/*" hidden></label>
+  </div>
+  <p class="aviso" id="aviso" role="status" aria-live="polite"></p>
+</section>
+
+<style>
+.lista{display:flex;flex-direction:column;gap:10px;list-style:none;margin:0;padding:0}
+.ficha{background:var(--tarjeta);border:1px solid var(--linea);border-left:8px solid var(--suave);border-radius:10px;padding:12px 14px;display:grid;grid-template-columns:auto 1fr;column-gap:16px;row-gap:2px;align-items:center}
+.ficha .num{font:700 2.3rem/1 var(--f-num);letter-spacing:.03em;font-variant-numeric:tabular-nums;grid-row:span 2}
+.ficha .veredicto{font-weight:600;font-size:1.08rem}
+.ficha .detalle{color:var(--suave);font-size:.93rem}
+.ficha.ok{border-left-color:var(--ok)}.ficha.ok .veredicto{color:var(--ok)}
+.ficha.ko{border-left-color:var(--ko)}.ficha.ko .veredicto{color:var(--ko)}
+.ficha.espera{border-left-color:var(--espera)}.ficha.espera .veredicto{color:var(--espera)}
+.vacio{color:var(--suave);border:1px dashed var(--linea);border-radius:10px;padding:14px}
+.fila-titulo{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.enlace{background:none;border:0;color:var(--acento);padding:6px 4px;min-height:0;text-decoration:underline;font-weight:500}
+</style>
+<section style="display:flex;flex-direction:column;gap:10px">
+  <div class="fila-titulo"><h2>Décimos comprobados</h2><button type="button" class="enlace" id="btn-limpiar" hidden>Vaciar la lista</button></div>
+  <p class="vacio" id="vacio">Todavía no has comprobado ninguno. Los números leídos aparecerán aquí con su premio.</p>
+  <ul class="lista" id="lista"></ul>
+</section>
+
+<style>
+.manual{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.manual label{display:flex;flex-direction:column;gap:4px;font-weight:500;flex:1 1 160px}
+.manual input{font:700 1.7rem/1 var(--f-num);letter-spacing:.12em;padding:8px 12px;border-radius:10px;border:1.5px solid var(--linea);background:var(--tarjeta);color:var(--tinta);width:100%;min-height:46px}
+</style>
+<section style="display:flex;flex-direction:column;gap:10px">
+  <h2>O escribe el número</h2>
+  <form class="manual" id="form-manual" novalidate>
+    <label for="numero-manual">Número del décimo
+      <input id="numero-manual" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="00000">
+    </label>
+    <button type="submit">Comprobar</button>
+  </form>
+</section>
+
+<style>
+.premios{width:100%;border-collapse:collapse;background:var(--tarjeta);border:1px solid var(--linea);border-radius:10px;overflow:hidden}
+.premios th,.premios td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--linea);vertical-align:top}
+.premios tr:last-child>*{border-bottom:0}
+.premios th{font-weight:500;color:var(--suave);white-space:nowrap}
+.premios .numeros{font:700 1.3rem/1.25 var(--f-num);letter-spacing:.04em;font-variant-numeric:tabular-nums}
+.premios .pendiente{font:500 .95rem var(--f-txt);letter-spacing:0;color:var(--espera)}
+.premios .importe{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.nota{color:var(--suave);font-size:.93rem;max-width:65ch}
+</style>
+<section style="display:flex;flex-direction:column;gap:10px">
+  <h2>Premios cargados en esta página</h2>
+  <table class="premios"><tbody id="tabla-premios"></tbody></table>
+  <p class="nota" id="nota-datos"></p>
+  <p class="nota">La lectura del número es automática y puede equivocarse: mira siempre que el número leído coincide con el de tu décimo. Los importes son brutos y por décimo de 20 €, con los premios acumulados. Lo que vale para cobrar es la lista oficial de Loterías y Apuestas del Estado.</p>
+  <p class="nota">La imagen no sale de tu dispositivo: el número se lee en el propio navegador.</p>
+</section>
+
+</main>
+
+<!-- Resultados del sorteo. Para actualizarlos basta con cambiar este bloque. -->
+<script type="application/json" id="datos">
+{"actualizado":"12:00 del 22 de diciembre de 2026","sorteoTerminado":false,"pedreaCompleta":false,
+"gordo":"11076","segundo":"41078","tercero":null,
+"cuartos":["83256"],
+"quintos":["46081","80438","94529","91256","09445","54028","68127","42599"],
+"pedrea":[]}
+</script>
+
+<script src="ocr/tesseract.min.js"></script>
+<script>
+"use strict";
+const R = JSON.parse(document.getElementById("datos").textContent);
+const $ = id => document.getElementById(id);
+const euros = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + " €";
+
+/* ---------- Premios: todo se calcula a partir de los 13 premios mayores y la pedrea ---------- */
+const PEDREA = new Set(R.pedrea);
+function vecinos(x){ const n = +x; return [(n + 99999) % 100000, (n + 1) % 100000]; }
+function premio(num){
+  const n = +num, partes = [];
+  const suma = (euros, texto) => partes.push({euros, texto});
+  if (R.gordo && num === R.gordo) suma(400000, "El Gordo");
+  if (R.segundo && num === R.segundo) suma(125000, "Segundo premio");
+  if (R.tercero && num === R.tercero) suma(50000, "Tercer premio");
+  if (R.cuartos.includes(num)) suma(20000, "Cuarto premio");
+  if (R.quintos.includes(num)) suma(6000, "Quinto premio");
+  if (PEDREA.has(num)) suma(100, "Pedrea");
+  [[R.gordo, 2000, "al Gordo"], [R.segundo, 1250, "al segundo"], [R.tercero, 960, "al tercero"]].forEach(([x, e, t]) => {
+    if (x && vecinos(x).includes(n)) suma(e, "Aproximación " + t);
+  });
+  [[R.gordo, "del Gordo"], [R.segundo, "del segundo"], [R.tercero, "del tercero"], ...R.cuartos.map(c => [c, "de un cuarto"])].forEach(([x, t]) => {
+    if (x && num !== x && Math.floor(n / 100) === Math.floor(+x / 100)) suma(100, "Centena " + t);
+  });
+  [[R.gordo, "del Gordo"], [R.segundo, "del segundo"], [R.tercero, "del tercero"]].forEach(([x, t]) => {
+    if (x && num !== x && n % 100 === +x % 100) suma(100, "Dos últimas cifras " + t);
+  });
+  if (R.gordo && num !== R.gordo && n % 10 === +R.gordo % 10) suma(20, "Reintegro");
+  return {total: partes.reduce((s, p) => s + p.euros, 0), partes};
+}
+function faltan(){
+  const f = [];
+  if (!R.gordo) f.push("el Gordo");
+  if (!R.segundo) f.push("el segundo premio");
+  if (!R.tercero) f.push("el tercer premio");
+  if (R.cuartos.length < 2) f.push(R.cuartos.length ? "un cuarto premio" : "los cuartos premios");
+  if (R.quintos.length < 8) f.push("quintos premios");
+  if (!R.pedreaCompleta) f.push("la pedrea");
+  return f;
+}
+const FALTAN = faltan();
+const enLista = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " y " + a[a.length - 1];
+/* Veredicto: ok = premiado, ko = sin premio con todos los datos, espera = sin premio pero faltan datos */
+function veredicto(num){
+  const p = premio(num);
+  if (p.total > 0) return {clase: "ok", corto: euros(p.total), titulo: "Premiado: " + euros(p.total) + " por décimo",
+    detalle: p.partes.map(x => x.texto + " " + euros(x.euros)).join(" + ") + (FALTAN.length && p.total < 6000 ? ". Puede sumar más: falta por cargar " + enLista(FALTAN) + "." : "")};
+  if (FALTAN.length) return {clase: "espera", corto: "sin premio por ahora", titulo: "Sin premio por ahora",
+    detalle: "Falta por cargar " + enLista(FALTAN) + "."};
+  return {clase: "ko", corto: "sin premio", titulo: "Sin premio", detalle: "No aparece en ninguna categoría de premios."};
+}
+
+/* ---------- Cabecera y tabla de premios ---------- */
+(function pintaDatos(){
+  const e = $("estado-datos");
+  e.textContent = FALTAN.length ? "Datos de las " + R.actualizado + " · incompletos" : "Lista completa · " + R.actualizado;
+  e.classList.toggle("completo", !FALTAN.length);
+  const filas = [
+    ["El Gordo", [R.gordo], 1, 400000], ["Segundo", [R.segundo], 1, 125000], ["Tercero", [R.tercero], 1, 50000],
+    ["Cuartos", R.cuartos, 2, 20000], ["Quintos", R.quintos, 8, 6000]
+  ];
+  const tb = $("tabla-premios");
+  filas.forEach(([nombre, nums, cuantos, imp]) => {
+    const tr = document.createElement("tr"), th = document.createElement("th"), td = document.createElement("td"), ti = document.createElement("td");
+    th.scope = "row"; th.textContent = nombre; td.className = "numeros"; ti.className = "importe"; ti.textContent = euros(imp);
+    const hay = nums.filter(Boolean);
+    td.textContent = hay.join("  ");
+    if (hay.length < cuantos) { const s = document.createElement("span"); s.className = "pendiente"; s.textContent = (hay.length ? "  " : "") + (cuantos - hay.length === 1 ? "pendiente" : "pendientes " + (cuantos - hay.length)); td.append(s); }
+    tr.append(th, td, ti); tb.append(tr);
+  });
+  const tr = document.createElement("tr"), th = document.createElement("th"), td = document.createElement("td"), ti = document.createElement("td");
+  th.scope = "row"; th.textContent = "Pedrea"; ti.className = "importe"; ti.textContent = euros(100);
+  td.textContent = R.pedreaCompleta ? R.pedrea.length + " números cargados" : (R.pedrea.length ? R.pedrea.length + " números, lista incompleta" : "sin cargar");
+  if (!R.pedreaCompleta) td.className = "pendiente";
+  tr.append(th, td, ti); tb.append(tr);
+  $("nota-datos").textContent = FALTAN.length
+    ? "Mientras falten datos, un número sin premio se marca en ámbar y no en rojo: todavía puede tocarle algo. Un recuadro rojo solo aparece con la lista completa."
+    : "Con la lista completa, verde significa que el décimo tiene algún premio y rojo que no tiene ninguno.";
+})();
+
+/* ---------- Lista de décimos comprobados ---------- */
+const vistos = new Map();
+function apunta(num, origen){
+  const v = veredicto(num);
+  let li = vistos.get(num);
+  if (!li) {
+    li = document.createElement("li"); li.className = "ficha " + v.clase;
+    const n = document.createElement("span"), t = document.createElement("span"), d = document.createElement("span");
+    n.className = "num"; n.textContent = num; t.className = "veredicto"; t.textContent = v.titulo; d.className = "detalle"; d.textContent = v.detalle;
+    li.append(n, t, d); vistos.set(num, li);
+  }
+  $("lista").prepend(li); $("vacio").hidden = true; $("btn-limpiar").hidden = false;
+  return v;
+}
+$("btn-limpiar").addEventListener("click", () => { vistos.clear(); $("lista").replaceChildren(); $("vacio").hidden = false; $("btn-limpiar").hidden = true; });
+$("form-manual").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const c = $("numero-manual"), t = c.value.replace(/\D/g, "");
+  if (!t || t.length > 5) { di("Escribe un número de hasta cinco cifras.", true); c.focus(); return; }
+  const num = t.padStart(5, "0"); c.value = num;
+  const v = apunta(num); di(num + ": " + v.titulo.toLowerCase() + ".");
+});
+function di(texto, error){ const a = $("aviso"); a.textContent = texto; a.classList.toggle("error", !!error); }
+
+/* ---------- Lector de números (Tesseract, en el navegador) ---------- */
+let lector = null;
+function cargaLector(){
+  if (lector) return lector;
+  lector = (async () => {
+    if (!window.Tesseract) throw new Error("no se ha cargado la librería de lectura");
+    const base = new URL("ocr/", document.baseURI).href;
+    di("Cargando el lector de números (unos 7 MB, solo la primera vez)…");
+    await new Promise((ok, mal) => { const sc = document.createElement("script"); sc.src = base + "modelo.js"; sc.onload = ok; sc.onerror = () => mal(new Error("no se ha podido descargar el modelo de lectura")); document.head.append(sc); });
+    const bin = atob(window.MODELO_B64), modelo = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) modelo[i] = bin.charCodeAt(i);
+    window.MODELO_B64 = null;
+    /* ocr/worker.min.js es tesseract.js 7.0.0 con un parche de una línea: al inicializar usaba t.data en vez de t.code para los idiomas pasados como datos. */
+    const crea = directo => Promise.race([
+      Tesseract.createWorker([{code: "eng", data: modelo}], 1, {workerPath: base + "worker.min.js", corePath: base, cacheMethod: "none", workerBlobURL: !directo}),
+      new Promise((_, mal) => setTimeout(() => mal(new Error("el lector no arranca en este navegador")), 30000))]);
+    const w = await crea(false).catch(() => crea(true));
+    await w.setParameters({tessedit_pageseg_mode: "11"});
+    return w;
+  })();
+  lector.catch(() => { lector = null; });
+  return lector;
+}
+/* Devuelve los números de cinco cifras que hay en un canvas, con su recuadro */
+async function lee(canvas){
+  const w = await cargaLector();
+  const {data} = await w.recognize(canvas, {}, {blocks: true, text: false});
+  const cand = [];
+  const cierra = tramo => {
+    if (!tramo.length) return;
+    const texto = tramo.map(x => x.d).join("");
+    if (texto.length === 5) cand.push({num: texto, conf: Math.min(...tramo.map(x => x.conf)),
+      x0: Math.min(...tramo.map(x => x.b.x0)), y0: Math.min(...tramo.map(x => x.b.y0)),
+      x1: Math.max(...tramo.map(x => x.b.x1)), y1: Math.max(...tramo.map(x => x.b.y1))});
+  };
+  for (const bl of data.blocks || []) for (const pa of bl.paragraphs || []) for (const li of pa.lines || []) {
+    let tramo = [];
+    for (const pal of li.words || []) {
+      const d = pal.text.replace(/^N[º°o.:]*/i, "").replace(/[\s.,·'’:-]/g, "");
+      const b = pal.bbox, alto = b.y1 - b.y0;
+      if (!/^\d+$/.test(d) || pal.confidence < 55) { cierra(tramo); tramo = []; continue; }
+      const ant = tramo[tramo.length - 1];
+      if (ant) { const altoAnt = ant.b.y1 - ant.b.y0;
+        if (b.x0 - ant.b.x1 > altoAnt * 0.9 || alto < altoAnt * 0.7 || alto > altoAnt * 1.4) { cierra(tramo); tramo = []; } }
+      tramo.push({d, b, conf: pal.confidence});
+    }
+    cierra(tramo);
+  }
+  /* El número del décimo es, con diferencia, la cifra más grande: se descartan códigos postales y similares */
+  const mayor = Math.max(0, ...cand.map(c => c.y1 - c.y0));
+  const buenos = cand.filter(c => c.y1 - c.y0 >= mayor * 0.6).slice(0, 6);
+  /* Segunda lectura de cada número, recortado y solo con cifras. Si no sale lo mismo, la lectura no se da por buena:
+     en las pruebas esto elimina los números mal leídos a cambio de rechazar alguno correcto. */
+  if (buenos.length) {
+    await w.setParameters({tessedit_pageseg_mode: "7", tessedit_char_whitelist: "0123456789"});
+    try { for (const c of buenos) { const r = await w.recognize(recorta(canvas, c), {}, {text: true}); c.seguro = r.data.text.replace(/\D/g, "") === c.num; } }
+    finally { await w.setParameters({tessedit_pageseg_mode: "11", tessedit_char_whitelist: ""}); }
+  }
+  return buenos;
+}
+const recorte = document.createElement("canvas");
+function recorta(src, c){
+  const h = c.y1 - c.y0, m = h * 0.4, sx = Math.max(0, c.x0 - m), sy = Math.max(0, c.y0 - m);
+  const sw = Math.min(src.width - sx, c.x1 - c.x0 + 2 * m), sh = Math.min(src.height - sy, h + 2 * m), k = 64 / h;
+  recorte.width = Math.round(sw * k); recorte.height = Math.round(sh * k);
+  const x = recorte.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(src, sx, sy, sw, sh, 0, 0, recorte.width, recorte.height);
+  return recorte;
+}
+
+/* ---------- Visor: un único canvas con la imagen y los recuadros encima ---------- */
+const lienzo = $("lienzo"), ctx = lienzo.getContext("2d"), video = $("video");
+const proc = document.createElement("canvas"), pctx = proc.getContext("2d", {willReadFrequently: true});
+const COLOR = {ok: "#22c55e", ko: "#ef4444", espera: "#f59e0b", leyendo: "#ffffff", dudoso: "#ffffff"};
+let cajas = [];   // {num, clase, corto, x0,y0,x1,y1} en coordenadas del lienzo
+function encaja(ancho, alto, maximo){ const k = Math.min(1, maximo / Math.max(ancho, alto)); return [Math.round(ancho * k), Math.round(alto * k)]; }
+function pintaCajas(){
+  const u = Math.max(lienzo.width, lienzo.height) / 320;
+  ctx.textBaseline = "middle"; ctx.font = "700 " + Math.round(u * 9) + "px 'Barlow Condensed','Arial Narrow',sans-serif";
+  for (const c of cajas) {
+    const m = (c.y1 - c.y0) * 0.35, x = c.x0 - m, y = c.y0 - m, an = c.x1 - c.x0 + 2 * m, al = c.y1 - c.y0 + 2 * m;
+    ctx.lineJoin = "round"; ctx.setLineDash(c.clase === "leyendo" || c.clase === "dudoso" ? [u * 4, u * 3] : []);
+    ctx.lineWidth = u * 3.2; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.strokeRect(x, y, an, al);
+    ctx.lineWidth = u * 2; ctx.strokeStyle = COLOR[c.clase]; ctx.strokeRect(x, y, an, al);
+    ctx.setLineDash([]);
+    const texto = c.clase === "leyendo" ? "leyendo…" : c.clase === "dudoso" ? "no lo leo bien" : c.num + " · " + c.corto;
+    const ta = ctx.measureText(texto).width + u * 6, th = u * 13;
+    let tx = Math.max(0, Math.min(x - u, lienzo.width - ta)), ty = y - th - u * 1.5; if (ty < 0) ty = y + al + u * 1.5;
+    ctx.fillStyle = COLOR[c.clase]; ctx.fillRect(tx, ty, ta, th);
+    ctx.fillStyle = "#0a0f1c"; ctx.fillText(texto, tx + u * 3, ty + th / 2 + u * 0.5);
+  }
+}
+function ajustaVisor(ancho, alto){ lienzo.width = ancho; lienzo.height = alto; $("visor").style.aspectRatio = ancho + " / " + alto; $("reposo").hidden = true; }
+
+/* ---------- Foto ---------- */
+$("foto").addEventListener("change", async ev => {
+  const f = ev.target.files && ev.target.files[0]; ev.target.value = "";
+  if (!f) return;
+  paraCamara();
+  try {
+    let img;
+    try { img = await createImageBitmap(f); }
+    catch (e) { img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = mal; i.src = URL.createObjectURL(f); }); }
+    const [an, al] = encaja(img.width, img.height, 1800);
+    proc.width = an; proc.height = al; pctx.drawImage(img, 0, 0, an, al);
+    ajustaVisor(an, al); ctx.drawImage(proc, 0, 0); cajas = [];
+    di("Leyendo el número…");
+    const cand = await lee(proc);
+    ctx.drawImage(proc, 0, 0);
+    if (!cand.length) { di("No encuentro un número de cinco cifras en la foto. Acércate más, evita reflejos o escríbelo abajo.", true); return; }
+    cajas = cand.map(c => { if (!c.seguro) return {...c, clase: "dudoso"}; const v = apunta(c.num); return {...c, clase: v.clase, corto: v.corto}; });
+    pintaCajas();
+    const bien = cand.filter(c => c.seguro), mal = cand.length - bien.length;
+    if (!bien.length) di("Veo un número pero no lo leo con seguridad. Repite la foto más cerca y con buena luz, o escríbelo abajo.", true);
+    else di((bien.length === 1 ? "Leído el " + bien[0].num + ". Comprueba que coincide con tu décimo." : "Leídos " + bien.length + " números. Comprueba que coinciden con tus décimos.") + (mal ? " Hay " + (mal === 1 ? "otro número que no leo" : "otros " + mal + " que no leo") + " con seguridad." : ""));
+  } catch (e) { di("No he podido leer la imagen: " + (e && e.message || e) + ".", true); }
+});
+
+/* ---------- Cámara en directo ---------- */
+let flujo = null, enVivo = false, racha = new Map(), vacias = 0;
+async function usaCamara(){
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { di("Este navegador no da acceso a la cámara. Usa «Foto del décimo».", true); return; }
+  try {
+    flujo = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: "environment"}, width: {ideal: 1920}, height: {ideal: 1080}}});
+  } catch (e) {
+    di(e && e.name === "NotFoundError" ? "No encuentro ninguna cámara en este dispositivo. Usa «Foto del décimo»."
+      : "No tengo acceso a la cámara. Revisa el permiso del navegador y pulsa otra vez «Usar la cámara», o usa «Foto del décimo»." + (window.claude ? " Dentro de la app de Claude para móvil la cámara en directo no está disponible." : ""), true);
+    return;
+  }
+  video.srcObject = flujo; await video.play().catch(() => {});
+  enVivo = true; racha = new Map(); vacias = 0; cajas = [];
+  $("btn-camara").hidden = true; $("btn-parar").hidden = false; $("en-vivo").hidden = false;
+  requestAnimationFrame(pintaVideo); bucleLectura();
+}
+function paraCamara(){
+  enVivo = false;
+  if (flujo) { flujo.getTracks().forEach(t => t.stop()); flujo = null; video.srcObject = null; }
+  $("btn-camara").hidden = false; $("btn-parar").hidden = true; $("en-vivo").hidden = true;
+}
+function pintaVideo(){
+  if (!enVivo) return;
+  if (video.videoWidth) {
+    const [an, al] = encaja(video.videoWidth, video.videoHeight, 1280);
+    if (lienzo.width !== an || lienzo.height !== al || !$("reposo").hidden) ajustaVisor(an, al);
+    ctx.drawImage(video, 0, 0, an, al); pintaCajas();
+  }
+  requestAnimationFrame(pintaVideo);
+}
+async function bucleLectura(){
+  try { await cargaLector(); if (enVivo) di("Enseña el décimo y mantenlo quieto un momento."); }
+  catch (e) { di("No he podido cargar el lector de números: " + (e && e.message || e) + ". Puedes escribir el número abajo.", true); paraCamara(); return; }
+  while (enVivo) {
+    if (!video.videoWidth || document.hidden) { await new Promise(r => setTimeout(r, 300)); continue; }
+    const [an, al] = encaja(video.videoWidth, video.videoHeight, 1280);
+    proc.width = an; proc.height = al; pctx.drawImage(video, 0, 0, an, al);
+    let cand = [];
+    try { cand = await lee(proc); } catch (e) { di("El lector ha fallado: " + (e && e.message || e) + ".", true); paraCamara(); return; }
+    if (!enVivo) return;
+    /* Un número solo se da por bueno si sale igual en dos lecturas seguidas */
+    const ahora = new Map();
+    cand.forEach(c => { if (c.seguro) ahora.set(c.num, (racha.get(c.num) || 0) + 1); });
+    racha = ahora;
+    if (cand.length) { vacias = 0;
+      cajas = cand.map(c => { if (!(racha.get(c.num) >= 2)) return {...c, clase: "leyendo"}; const v = apunta(c.num); return {...c, clase: v.clase, corto: v.corto}; });
+      const firmes = cajas.filter(c => c.clase !== "leyendo");
+      if (firmes.length) di(firmes.map(c => c.num + ": " + c.corto).join(" · "));
+    } else if (++vacias >= 2) { cajas = []; }
+    await new Promise(r => setTimeout(r, 120));
+  }
+}
+$("btn-camara").addEventListener("click", usaCamara);
+$("btn-parar").addEventListener("click", () => { paraCamara(); di("Cámara parada."); });
+addEventListener("pagehide", paraCamara);
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
